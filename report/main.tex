@@ -1,0 +1,202 @@
+% ============================================================
+%  Multimodal Image-Text Retrieval in Pure NumPy  —— 实验报告
+%  编译：Overleaf 选择 pdfLaTeX 或 XeLaTeX（本文件为英文，两者皆可）
+%  要求：正文 <= 5 页（不含封面），含示意图，红色标注个人贡献
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage[svgnames]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, calc, backgrounds}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+% 个人贡献用红色高亮
+\newcommand{\mine}[1]{\textcolor{red}{#1}}
+
+\title{\vspace{-1.6cm}\Large\textbf{Multimodal Image--Text Retrieval in Pure NumPy}\\[2mm]
+\large A From-Scratch OpenCLIP ViT-B/32 Reimplementation with a FastAPI Web App}
+\author{Sihan Shen \quad (Student ID: \underline{\hspace{3cm}})}
+\date{December 2026}
+
+\begin{document}
+
+% ---------------- 封面（不计入页数） ----------------
+\maketitle
+\thispagestyle{empty}
+\begin{abstract}
+This report describes a from-scratch reimplementation of the \textbf{OpenCLIP ViT-B/32}
+image and text encoders using only \textbf{NumPy and Pillow}, together with a
+\textbf{FastAPI} web application for bidirectional image$\leftrightarrow$text retrieval.
+\mine{The student completed all nine exercise groups (45 missing steps) spanning image
+patchification, multi-head attention, transformer blocks, image/text encoding, cosine
+similarity, and the symmetric CLIP loss, and built the retrieval web app and its
+gallery database.} The implementation reproduces the independent teacher FP32 reference:
+image/text embeddings agree within $\mathrm{rtol}=5\times10^{-4}$, the symmetric CLIP loss
+is $\approx 1.29\times10^{-5}$, and \textbf{all 10/10 curated retrieval cases pass}.
+\end{abstract}
+\newpage
+
+% ============================================================
+\section{Introduction}
+Cross-modal retrieval seeks images that match a text query and captions that match an image
+query. The Contrastive Language--Image Pretraining (CLIP) family achieves this by jointly
+training two encoders so that a photo and its caption map to nearby points in a shared
+$512$-dimensional space~\cite{clip,openclip}. This project reimplements such a model in
+pure NumPy---no PyTorch, no GPU---and demonstrates it end-to-end through a local web app.
+
+\section{Method}
+
+\subsection{Architecture}
+Both encoders project their input into a shared, $L_2$-normalized $512$-dim space, where
+retrieval reduces to a dot product (cosine similarity) followed by ranking
+(Figure~\ref{fig:arch}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    font=\sffamily\scriptsize,
+    box/.style={draw, rounded corners=2pt, minimum height=9mm, minimum width=17mm,
+                align=center, fill=#1},
+    box/.default=black!4,
+    tall/.style={minimum height=24mm},
+    arr/.style={-{Stealth[length=2mm]}, thick},
+  ]
+  % 输入
+  \node[box, fill=red!8] (img) {image\\$[3{,}224{,}224]$};
+  \node[box, fill=red!8, below=9mm of img] (txt) {text\\``a panda''};
+
+  % 图像塔
+  \node[box, tall, right=7mm of img] (patch) {patchify\\$49\times32^2$};
+  \node[box, tall, right=5mm of patch] (vit) {$12\times$\\transformer\\768 / 12 heads};
+  \node[box, tall, right=5mm of vit] (iclss) {CLS\\+ proj};
+  % 文本塔
+  \node[box, tall, right=7mm of txt] (bpe) {byte-level\\BPE};
+  \node[box, tall, right=5mm of bpe] (ttr) {$12\times$\\causal\\transformer\\512 / 8 heads};
+  \node[box, tall, right=5mm of ttr] (teot) {EOT\\+ proj};
+
+  % 共享空间
+  \node[box, fill=blue!7, right=7mm of iclss] (iv) {image\\feature\\$[512]$};
+  \node[box, fill=blue!7, right=7mm of teot] (tv) {text\\feature\\$[512]$};
+  \node[box, fill=green!8, minimum height=15mm] (sim)
+      at ($(iv)!0.5!(tv) + (0.9cm,0)$) {cosine\\similarity};
+  \node[box, fill=orange!10, right=6mm of sim] (rank) {rank\\top-$k$};
+  \node[box, fill=red!8, right=6mm of rank] (res) {matches\\(images / captions)};
+
+  \draw[arr] (img) -- (patch);
+  \draw[arr] (patch) -- (vit);
+  \draw[arr] (vit) -- (iclss);
+  \draw[arr] (iclss) -- (iv);
+  \draw[arr] (txt) -- (bpe);
+  \draw[arr] (bpe) -- (ttr);
+  \draw[arr] (ttr) -- (teot);
+  \draw[arr] (teot) -- (tv);
+  \draw[arr] (iv) -- (sim);
+  \draw[arr] (tv) -- (sim);
+  \draw[arr] (sim) -- (rank);
+  \draw[arr] (rank) -- (res);
+\end{tikzpicture}
+\caption{\textbf{Architecture.} \mine{The image tower (red, left) patchifies the input into
+$49$ patches and passes them through a $12$-layer ViT; the text tower (red, bottom) encodes
+byte-level BPE tokens with a $12$-layer \emph{causal} transformer.} Both outputs are
+projected into a shared, normalized space and matched by cosine similarity.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Image encoder (ViT-B/32)}
+The image is split into $49$ non-overlapping $32\times32$ patches, each linearly projected
+to $768$ features. A learned \texttt{[CLS]} token is prepended, position embeddings are
+added, and the sequence flows through $12$ Pre-LayerNorm transformer blocks (768-d, 12
+heads). The normalized \texttt{[CLS]} vector is then projected to $512$-d and $L_2$-normalized.
+
+\subsection{Text encoder}
+Text is lowercased, cleaned, and tokenized by the original OpenCLIP byte-level BPE
+(vocabulary size $49{,}408$), then wrapped with \texttt{SOT}/\texttt{EOT} and padded to
+$77$ tokens. A $12$-layer transformer (512-d, 8 heads) uses \emph{causal} attention (no
+padding mask); the feature at the first \texttt{EOT} token ($=49407$, the largest id) is
+pooled, projected to $512$-d, and normalized.
+
+\subsection{Retrieval and loss}
+Because both encoders output unit vectors, cosine similarity is a single matrix product
+$\mathrm{sim}(\mathbf{x},\mathbf{y})=\mathbf{x}^{\!\top}\mathbf{y}$. The model is trained
+with a \emph{symmetric} contrastive loss: for a batch of $B$ image--text pairs, the
+temperature-scaled cross-entropy is averaged over both retrieval directions.
+
+\section{Implementation Highlights}
+\label{sec:impl}
+\mine{All nine exercise groups in \texttt{image\_encoder.py}, \texttt{text\_encoder.py} and
+\texttt{clip.py} were implemented from the step-by-step size annotations.} The key
+implementation decisions are summarized below; the completed code is highlighted in red in
+the accompanying repository.
+
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \mine{\textbf{TODO-01/02/03/04} — patchify, split-heads, multi-head attention, and
+  the Pre-LN transformer block with two residual paths.} OpenCLIP linear weights are stored
+  $[out,in]$, so every linear layer is applied as $\mathbf{x}W^{\top}+b$; attention uses a
+  $\sqrt{d}$ scale and a $-10^9$ causal mask on the text side.
+  \item \mine{\textbf{TODO-05/06} — image embedding} (patch projection, prepend CLS, add
+  positions; then $12$ layers, select CLS, project, normalize).
+  \item \mine{\textbf{TODO-07} — text encoding} with causal layers and EOT pooling via
+  \texttt{tokens.argmax(axis=1)} (EOT is the maximum id).
+  \item \mine{\textbf{TODO-08/09} — cosine similarity and the symmetric CLIP loss} using a
+  numerically stable softmax and the learned logit scale.
+  \item \mine{\textbf{Web app} — a FastAPI server with text$\to$image and image$\to$text
+  endpoints, a Matplotlib score bar chart, and a gallery database (JSON + \texttt{.npz}).}
+\end{itemize}
+
+\section{Experiments}
+
+\subsection{Numerical verification}
+Running \texttt{python -B test.py --check} compares the model against an independent
+teacher FP32 reference and ten curated cases. The results are:
+
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item Image/text embeddings \textbf{agree with the teacher reference}
+  ($\mathrm{rtol}=5\times10^{-4}$, $\mathrm{atol}=5\times10^{-5}$);
+  \item Symmetric CLIP loss $= 1.292\times10^{-5}$ (finite and non-negative);
+  \item \textbf{10/10} curated text$\to$image and image$\to$text cases pass.
+\end{itemize}
+
+\subsection{Retrieval examples}
+Figure~\ref{fig:res} shows the top-$5$ cosine scores for the text query ``\emph{a panda}''
+and for the panda photo as an image query. The correct pair ranks first with the highest
+score ($0.71$ and $0.81$, respectively), and the remaining candidates are semantically
+plausible (birds, cars, art), illustrating the quality of the shared embedding space.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_retrieval.png}
+\caption{\textbf{Retrieval results} on the 10-item gallery (top-$5$ scores). \mine{Left:
+text$\to$image for ``a panda''; right: image$\to$text for the panda photo.}}
+\label{fig:res}
+\end{figure}
+
+\section{Web Application}
+\mine{A FastAPI application (\texttt{app.py}) exposes the encoders as a local search engine.}
+A single page (\texttt{static/index.html}) provides a text search box and a photo-upload
+control; the server returns ranked matches together with a Matplotlib bar chart. The gallery
+database stores, for each photo, its path, caption, and both $512$-d feature vectors as JSON
+records plus a \texttt{features.npz} array, so repeated queries never re-encode the corpus.
+
+\section{Conclusion}
+This project demonstrates a complete multimodal retrieval pipeline---vision transformer,
+causal text transformer, contrastive objective, and a deployable web interface---built from
+first principles in NumPy. \mine{The implementation reproduces the teacher reference to
+high precision and passes every curated retrieval case,} confirming both the correctness of
+the nine completed exercises and the end-to-end usability of the system.
+
+% ---------------- 参考文献 ----------------
+\begin{thebibliography}{9}
+\small
+\bibitem{clip} Radford et al., \emph{Learning Transferable Visual Models From Natural
+Language Supervision}, ICML 2021.
+\bibitem{openclip} Ilharco et al., \emph{OpenCLIP}, 2021. \url{https://github.com/mlfoundations/open_clip}.
+\end{thebibliography}
+
+\end{document}

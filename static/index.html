@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>图文多模态检索 · Multimodal Retrieval</title>
+  <style>
+    :root { --bg:#f5f6fa; --card:#fff; --accent:#4C72B0; --line:#e5e7eb; --text:#1f2937; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg);
+           color: var(--text); line-height: 1.6; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+    header h1 { font-size: 26px; }
+    header p { color: #6b7280; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+            padding: 22px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .card h2 { font-size: 17px; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+    .card h2 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+    input[type=text], input[type=file] { width: 100%; padding: 11px 12px; border: 1px solid var(--line);
+      border-radius: 9px; font-size: 14px; background: #fafafa; }
+    button { margin-top: 12px; padding: 11px 20px; border: none; border-radius: 9px;
+      background: var(--accent); color: #fff; font-size: 14px; cursor: pointer; }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    #results { margin-top: 28px; }
+    #results h2 { font-size: 17px; margin-bottom: 14px; }
+    .row { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--line);
+           border-radius: 12px; background: var(--card); margin-bottom: 10px; }
+    .row img { width: 92px; height: 92px; object-fit: cover; border-radius: 9px; flex-shrink: 0; }
+    .row .meta { flex: 1; min-width: 0; }
+    .row .rank { font-weight: 700; color: var(--accent); }
+    .row .caption { font-size: 13.5px; margin-top: 2px; }
+    .row .headline { font-size: 12.5px; color: #6b7280; margin-top: 2px; }
+    .row .score { font-size: 13px; font-weight: 600; color: #059669; }
+    .chart { margin-top: 20px; text-align: center; }
+    .chart img { max-width: 100%; border: 1px solid var(--line); border-radius: 12px; }
+    .hint { font-size: 12.5px; color: #9ca3af; margin-top: 10px; }
+    .loading { color: var(--accent); font-size: 14px; margin-top: 12px; display: none; }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🖼️ 图文多模态检索</h1>
+      <p>输入文字找图片 · 上传图片找文字 —— 基于纯 NumPy 手写的 OpenCLIP（ViT-B-32）</p>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h2><span class="dot"></span>文搜图 · Text → Image</h2>
+        <input type="text" id="textQuery" placeholder="例如：a panda relaxing at a research base">
+        <button id="textBtn">搜索图片</button>
+        <div class="hint">示例：a panda / a vintage car / ice cream / a painting in a museum</div>
+      </div>
+
+      <div class="card">
+        <h2><span class="dot"></span>图搜文 · Image → Text</h2>
+        <input type="file" id="imageFile" accept="image/*">
+        <button id="imageBtn">搜索文字</button>
+        <div class="hint">上传一张图片，返回最匹配的 caption 与 headline</div>
+      </div>
+    </div>
+
+    <div class="loading" id="loading">⏳ 正在编码与检索，请稍候……</div>
+
+    <div id="results"></div>
+  </div>
+
+  <script>
+    const resultsEl = document.getElementById('results');
+    const loadingEl = document.getElementById('loading');
+
+    function showResults(query, data) {
+      const rows = data.results.map(r => `
+        <div class="row">
+          <img src="/${r.image}" alt="">
+          <div class="meta">
+            <div><span class="rank">#${r.rank}</span> · <span class="score">${r.score}</span></div>
+            <div class="caption">${escapeHtml(r.caption)}</div>
+            <div class="headline">${escapeHtml(r.headline)}</div>
+          </div>
+        </div>`).join('');
+      const chart = data.chart
+        ? `<div class="chart"><h2>评分图 · Score Chart</h2>
+           <img src="data:image/png;base64,${data.chart}" alt="score chart"></div>`
+        : '';
+      resultsEl.innerHTML = `
+        <h2>检索结果 · Query: “${escapeHtml(query)}”</h2>${rows}${chart}`;
+    }
+
+    function escapeHtml(s) {
+      return (s || '').replace(/[&<>"']/g, c =>
+        ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    }
+
+    async function textSearch() {
+      const q = document.getElementById('textQuery').value.trim();
+      if (!q) return;
+      await runFetch(`/api/search_text?q=${encodeURIComponent(q)}&top_k=5`, q);
+    }
+
+    async function imageSearch() {
+      const file = document.getElementById('imageFile').files[0];
+      if (!file) return;
+      const form = new FormData();
+      form.append('file', file);
+      await runFetch('/api/search_image?top_k=5', file.name, form);
+    }
+
+    async function runFetch(url, label, formData) {
+      loadingEl.style.display = 'block';
+      resultsEl.innerHTML = '';
+      try {
+        const opts = formData ? { method: 'POST', body: formData } : {};
+        const res = await fetch(url, opts);
+        if (!res.ok) throw new Error(await res.text());
+        showResults(label, await res.json());
+      } catch (e) {
+        resultsEl.innerHTML = `<div class="card" style="color:#dc2626">请求失败：${escapeHtml(e.message)}</div>`;
+      } finally {
+        loadingEl.style.display = 'none';
+      }
+    }
+
+    document.getElementById('textBtn').addEventListener('click', textSearch);
+    document.getElementById('imageBtn').addEventListener('click', imageSearch);
+    document.getElementById('textQuery').addEventListener('keydown',
+      e => { if (e.key === 'Enter') textSearch(); });
+  </script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 运行时生成的 gallery 数据库缓存（首次运行 app.py 自动重建） ----
+gallery/
+
+# ---- 临时 / 编辑器文件 ----
+*.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ---- 报告编译中间产物（在 Overleaf 上编译，无需本地产物） ----
+report/*.aux
+report/*.log
+report/*.out
+report/*.pdf
+report/*.synctex.gz
