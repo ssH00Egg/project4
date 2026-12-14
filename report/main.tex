@@ -114,17 +114,18 @@
 
 \begin{figure}[t]
     \centering
+    \resizebox{\textwidth}{!}{%
     \begin{tikzpicture}[
         font=\sffamily\scriptsize,
         box/.style={draw, rounded corners=2pt, minimum height=9mm, minimum width=17mm,
                     align=center, fill=#1},
         box/.default=black!4,
-        tall/.style={minimum height=24mm},
+        tall/.style={minimum height=12mm},
         arr/.style={-{Stealth[length=2mm]}, thick},
       ]
       % 输入
       \node[box, fill=red!8] (img) {图像\\$[3{,}224{,}224]$};
-      \node[box, fill=red!8, below=9mm of img] (txt) {文本\\``a panda''};
+      \node[box, fill=red!8, below=14mm of img] (txt) {文本\\``a panda''};
 
       % 图像塔
       \node[box, tall, right=7mm of img] (patch) {patchify\\$49\times32^2$};
@@ -139,7 +140,7 @@
       \node[box, fill=blue!7, right=7mm of iclss] (iv) {图像特征\\$[512]$};
       \node[box, fill=blue!7, right=7mm of teot] (tv) {文本特征\\$[512]$};
       \node[box, fill=green!8, minimum height=15mm] (sim)
-          at ($(iv)!0.5!(tv) + (0.9cm,0)$) {余弦\\相似度};
+          at ($(iv.east)!0.5!(tv.east) + (1.2cm,0)$) {余弦\\相似度};
       \node[box, fill=orange!10, right=6mm of sim] (rank) {排序\\top-$k$};
       \node[box, fill=red!8, right=6mm of rank] (res) {匹配结果\\(图片 / 文本)};
 
@@ -155,7 +156,8 @@
       \draw[arr] (tv) -- (sim);
       \draw[arr] (sim) -- (rank);
       \draw[arr] (rank) -- (res);
-    \end{tikzpicture}
+    \end{tikzpicture}%
+    }
     \caption{整体架构。\mine{图像塔（左，红框）把输入切成 $49$ 个 patch 后送入 $12$ 层
     ViT；文本塔（下，红框）经字节级 BPE 分词后用 $12$ 层\emph{因果} Transformer 编码。}
     两路输出投影到归一化的共享空间后，用余弦相似度匹配。}
