@@ -1,10 +1,11 @@
 % ============================================================
-%  Multimodal Image-Text Retrieval in Pure NumPy  —— 实验报告
-%  编译：Overleaf 选择 pdfLaTeX 或 XeLaTeX（本文件为英文，两者皆可）
+%  图文多模态检索（纯 NumPy 实现）—— 实验报告
+%  编译：Overleaf 选择 **XeLaTeX**（中文需要 ctex 宏包，不能用 pdfLaTeX）
 %  要求：正文 <= 5 页（不含封面），含示意图，红色标注个人贡献
 % ============================================================
 \documentclass[11pt,a4paper]{article}
 
+\usepackage[UTF8]{ctex}               % 中文支持
 \usepackage[margin=2.2cm]{geometry}
 \usepackage{graphicx}
 \usepackage{booktabs}
@@ -20,10 +21,10 @@
 % 个人贡献用红色高亮
 \newcommand{\mine}[1]{\textcolor{red}{#1}}
 
-\title{\vspace{-1.6cm}\Large\textbf{Multimodal Image--Text Retrieval in Pure NumPy}\\[2mm]
-\large A From-Scratch OpenCLIP ViT-B/32 Reimplementation with a FastAPI Web App}
-\author{Sihan Shen \quad (Student ID: \underline{\hspace{3cm}})}
-\date{December 2026}
+\title{\vspace{-1.6cm}\Large\textbf{图文多模态检索：纯 NumPy 实现}\\[2mm]
+\large 从零复现 OpenCLIP ViT-B/32 并搭建 FastAPI 网页应用}
+\author{沈思含 \quad Sihan Shen \quad（学号：\underline{\hspace{3cm}}）}
+\date{2026 年 12 月}
 
 \begin{document}
 
@@ -31,32 +32,29 @@
 \maketitle
 \thispagestyle{empty}
 \begin{abstract}
-This report describes a from-scratch reimplementation of the \textbf{OpenCLIP ViT-B/32}
-image and text encoders using only \textbf{NumPy and Pillow}, together with a
-\textbf{FastAPI} web application for bidirectional image$\leftrightarrow$text retrieval.
-\mine{The student completed all nine exercise groups (45 missing steps) spanning image
-patchification, multi-head attention, transformer blocks, image/text encoding, cosine
-similarity, and the symmetric CLIP loss, and built the retrieval web app and its
-gallery database.} The implementation reproduces the independent teacher FP32 reference:
-image/text embeddings agree within $\mathrm{rtol}=5\times10^{-4}$, the symmetric CLIP loss
-is $\approx 1.29\times10^{-5}$, and \textbf{all 10/10 curated retrieval cases pass}.
+本报告描述了一个仅用 \textbf{NumPy 与 Pillow} 从零复现的 \textbf{OpenCLIP ViT-B/32}
+图像与文本编码器，以及一个用于图片 $\leftrightarrow$ 文字双向检索的 \textbf{FastAPI}
+网页应用。\mine{本人完成了全部九个练习（45 处空位），覆盖图像分块、多头注意力、
+Transformer 块、图像/文本编码、余弦相似度与对称 CLIP 损失，并搭建了检索网页及其
+gallery 数据库。} 该实现可完整复现独立的教师 FP32 参考：图像/文本特征在
+$\mathrm{rtol}=5\times10^{-4}$ 内一致，对称 CLIP 损失约为 $1.29\times10^{-5}$，
+且 \textbf{10/10 个精选检索案例全部通过}。项目地址：
+\url{https://github.com/ssH00Egg/project4}。
 \end{abstract}
 \newpage
 
 % ============================================================
-\section{Introduction}
-Cross-modal retrieval seeks images that match a text query and captions that match an image
-query. The Contrastive Language--Image Pretraining (CLIP) family achieves this by jointly
-training two encoders so that a photo and its caption map to nearby points in a shared
-$512$-dimensional space~\cite{clip,openclip}. This project reimplements such a model in
-pure NumPy---no PyTorch, no GPU---and demonstrates it end-to-end through a local web app.
+\section{引言}
+跨模态检索的任务是：给定文字找出最匹配的图片，给定图片找出最匹配的文字描述。对比语言—图像
+预训练（CLIP）系列通过联合训练两个编码器，使一张图片与它的文字描述在同一个 $512$ 维空间里
+映射到相近的位置~\cite{clip,openclip}。本项目在纯 NumPy 下复现了这样一套模型——不使用
+PyTorch、不依赖 GPU——并通过本地网页端到端地演示。
 
-\section{Method}
+\section{方法}
 
-\subsection{Architecture}
-Both encoders project their input into a shared, $L_2$-normalized $512$-dim space, where
-retrieval reduces to a dot product (cosine similarity) followed by ranking
-(Figure~\ref{fig:arch}).
+\subsection{整体架构}
+两个编码器都把输入投影到一个 $L_2$ 归一化的 $512$ 维共享空间，检索退化为一次点积（余弦
+相似度）加排序（图~\ref{fig:arch}）。
 
 \begin{figure}[t]
 \centering
@@ -69,25 +67,25 @@ retrieval reduces to a dot product (cosine similarity) followed by ranking
     arr/.style={-{Stealth[length=2mm]}, thick},
   ]
   % 输入
-  \node[box, fill=red!8] (img) {image\\$[3{,}224{,}224]$};
-  \node[box, fill=red!8, below=9mm of img] (txt) {text\\``a panda''};
+  \node[box, fill=red!8] (img) {图像\\$[3{,}224{,}224]$};
+  \node[box, fill=red!8, below=9mm of img] (txt) {文本\\``a panda''};
 
   % 图像塔
   \node[box, tall, right=7mm of img] (patch) {patchify\\$49\times32^2$};
-  \node[box, tall, right=5mm of patch] (vit) {$12\times$\\transformer\\768 / 12 heads};
-  \node[box, tall, right=5mm of vit] (iclss) {CLS\\+ proj};
+  \node[box, tall, right=5mm of patch] (vit) {$12\times$\\Transformer\\768 / 12 头};
+  \node[box, tall, right=5mm of vit] (iclss) {CLS\\+ 投影};
   % 文本塔
-  \node[box, tall, right=7mm of txt] (bpe) {byte-level\\BPE};
-  \node[box, tall, right=5mm of bpe] (ttr) {$12\times$\\causal\\transformer\\512 / 8 heads};
-  \node[box, tall, right=5mm of ttr] (teot) {EOT\\+ proj};
+  \node[box, tall, right=7mm of txt] (bpe) {字节级\\BPE};
+  \node[box, tall, right=5mm of bpe] (ttr) {$12\times$\\因果\\Transformer\\512 / 8 头};
+  \node[box, tall, right=5mm of ttr] (teot) {EOT\\+ 投影};
 
   % 共享空间
-  \node[box, fill=blue!7, right=7mm of iclss] (iv) {image\\feature\\$[512]$};
-  \node[box, fill=blue!7, right=7mm of teot] (tv) {text\\feature\\$[512]$};
+  \node[box, fill=blue!7, right=7mm of iclss] (iv) {图像特征\\$[512]$};
+  \node[box, fill=blue!7, right=7mm of teot] (tv) {文本特征\\$[512]$};
   \node[box, fill=green!8, minimum height=15mm] (sim)
-      at ($(iv)!0.5!(tv) + (0.9cm,0)$) {cosine\\similarity};
-  \node[box, fill=orange!10, right=6mm of sim] (rank) {rank\\top-$k$};
-  \node[box, fill=red!8, right=6mm of rank] (res) {matches\\(images / captions)};
+      at ($(iv)!0.5!(tv) + (0.9cm,0)$) {余弦\\相似度};
+  \node[box, fill=orange!10, right=6mm of sim] (rank) {排序\\top-$k$};
+  \node[box, fill=red!8, right=6mm of rank] (res) {匹配结果\\(图片 / 文本)};
 
   \draw[arr] (img) -- (patch);
   \draw[arr] (patch) -- (vit);
@@ -102,94 +100,83 @@ retrieval reduces to a dot product (cosine similarity) followed by ranking
   \draw[arr] (sim) -- (rank);
   \draw[arr] (rank) -- (res);
 \end{tikzpicture}
-\caption{\textbf{Architecture.} \mine{The image tower (red, left) patchifies the input into
-$49$ patches and passes them through a $12$-layer ViT; the text tower (red, bottom) encodes
-byte-level BPE tokens with a $12$-layer \emph{causal} transformer.} Both outputs are
-projected into a shared, normalized space and matched by cosine similarity.}
+\caption{\textbf{整体架构。}\mine{图像塔（左，红框）把输入切成 $49$ 个 patch，送入
+$12$ 层 ViT；文本塔（下，红框）用字节级 BPE 分词后经 $12$ 层\emph{因果} Transformer
+编码。} 两路输出都投影到归一化的共享空间，再用余弦相似度匹配。}
 \label{fig:arch}
 \end{figure}
 
-\subsection{Image encoder (ViT-B/32)}
-The image is split into $49$ non-overlapping $32\times32$ patches, each linearly projected
-to $768$ features. A learned \texttt{[CLS]} token is prepended, position embeddings are
-added, and the sequence flows through $12$ Pre-LayerNorm transformer blocks (768-d, 12
-heads). The normalized \texttt{[CLS]} vector is then projected to $512$-d and $L_2$-normalized.
+\subsection{图像编码器（ViT-B/32）}
+图像被切成 $49$ 个互不重叠的 $32\times32$ patch，每个 patch 线性投影到 $768$ 维；拼接一个
+可学习的 \texttt{[CLS]} token、加上位置编码后，送入 $12$ 层 Pre-LayerNorm Transformer
+块（768 维、12 头）。归一化后的 \texttt{[CLS]} 向量再投影到 $512$ 维并做 $L_2$ 归一化。
 
-\subsection{Text encoder}
-Text is lowercased, cleaned, and tokenized by the original OpenCLIP byte-level BPE
-(vocabulary size $49{,}408$), then wrapped with \texttt{SOT}/\texttt{EOT} and padded to
-$77$ tokens. A $12$-layer transformer (512-d, 8 heads) uses \emph{causal} attention (no
-padding mask); the feature at the first \texttt{EOT} token ($=49407$, the largest id) is
-pooled, projected to $512$-d, and normalized.
+\subsection{文本编码器}
+文本先小写化、清洗，再用原版 OpenCLIP 的字节级 BPE 分词（词表大小 $49{,}408$），首尾加上
+\texttt{SOT}/\texttt{EOT} 并补齐到 $77$ 个 token。$12$ 层 Transformer（512 维、8 头）使用
+\emph{因果}注意力（无 padding 掩码）；取第一个 \texttt{EOT}（$=49407$，即最大 id）位置的特征
+做池化，投影到 $512$ 维并归一化。
 
-\subsection{Retrieval and loss}
-Because both encoders output unit vectors, cosine similarity is a single matrix product
-$\mathrm{sim}(\mathbf{x},\mathbf{y})=\mathbf{x}^{\!\top}\mathbf{y}$. The model is trained
-with a \emph{symmetric} contrastive loss: for a batch of $B$ image--text pairs, the
-temperature-scaled cross-entropy is averaged over both retrieval directions.
+\subsection{检索与损失}
+由于两个编码器都输出单位向量，余弦相似度就是一次矩阵乘法
+$\mathrm{sim}(\mathbf{x},\mathbf{y})=\mathbf{x}^{\!\top}\mathbf{y}$。模型用\emph{对称}对比损失
+训练：对一批 $B$ 个图文对，把温度缩放后的交叉熵在「图 $\to$ 文」与「文 $\to$ 图」两个方向各算
+一次再取平均。
 
-\section{Implementation Highlights}
+\section{实现要点}
 \label{sec:impl}
-\mine{All nine exercise groups in \texttt{image\_encoder.py}, \texttt{text\_encoder.py} and
-\texttt{clip.py} were implemented from the step-by-step size annotations.} The key
-implementation decisions are summarized below; the completed code is highlighted in red in
-the accompanying repository.
+\mine{\texttt{image\_encoder.py}、\texttt{text\_encoder.py}、\texttt{clip.py} 中全部九个练习
+均按每处 Step 旁标注的尺寸逐步实现。}关键实现决策如下（已完成代码在仓库中以红色标注）。
 
 \begin{itemize}[leftmargin=1.4em,itemsep=2pt]
-  \item \mine{\textbf{TODO-01/02/03/04} — patchify, split-heads, multi-head attention, and
-  the Pre-LN transformer block with two residual paths.} OpenCLIP linear weights are stored
-  $[out,in]$, so every linear layer is applied as $\mathbf{x}W^{\top}+b$; attention uses a
-  $\sqrt{d}$ scale and a $-10^9$ causal mask on the text side.
-  \item \mine{\textbf{TODO-05/06} — image embedding} (patch projection, prepend CLS, add
-  positions; then $12$ layers, select CLS, project, normalize).
-  \item \mine{\textbf{TODO-07} — text encoding} with causal layers and EOT pooling via
-  \texttt{tokens.argmax(axis=1)} (EOT is the maximum id).
-  \item \mine{\textbf{TODO-08/09} — cosine similarity and the symmetric CLIP loss} using a
-  numerically stable softmax and the learned logit scale.
-  \item \mine{\textbf{Web app} — a FastAPI server with text$\to$image and image$\to$text
-  endpoints, a Matplotlib score bar chart, and a gallery database (JSON + \texttt{.npz}).}
+  \item \mine{\textbf{TODO-01/02/03/04} —— patch 分块、多头拆分、多头注意力与 Pre-LN
+  Transformer 块（含两次残差）。} OpenCLIP 线性层权重按 $[out,in]$ 存储，故所有线性层都写作
+  $\mathbf{x}W^{\top}+b$；注意力除以 $\sqrt{d}$ 缩放，文本侧用 $-10^9$ 因果掩码。
+  \item \mine{\textbf{TODO-05/06} —— 图像嵌入}（patch 投影、拼接 CLS、加位置；再经 12 层、
+  取 CLS、投影、归一化）。
+  \item \mine{\textbf{TODO-07} —— 文本编码}，因果层 + 用 \texttt{tokens.argmax(axis=1)}
+  定位 EOT 做池化（EOT 是最大 id）。
+  \item \mine{\textbf{TODO-08/09} —— 余弦相似度与对称 CLIP 损失}，采用数值稳定的 softmax
+  与可学习的 logit scale。
+  \item \mine{\textbf{网页} —— FastAPI 服务，提供文 $\to$ 图、图 $\to$ 文接口、Matplotlib
+  评分柱状图，以及 gallery 数据库（JSON + \texttt{.npz}）。}
 \end{itemize}
 
-\section{Experiments}
+\section{实验}
 
-\subsection{Numerical verification}
-Running \texttt{python -B test.py --check} compares the model against an independent
-teacher FP32 reference and ten curated cases. The results are:
+\subsection{数值验证}
+运行 \texttt{python -B test.py --check}，将模型与独立教师 FP32 参考及十个精选案例对比，结果：
 
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt]
-  \item Image/text embeddings \textbf{agree with the teacher reference}
-  ($\mathrm{rtol}=5\times10^{-4}$, $\mathrm{atol}=5\times10^{-5}$);
-  \item Symmetric CLIP loss $= 1.292\times10^{-5}$ (finite and non-negative);
-  \item \textbf{10/10} curated text$\to$image and image$\to$text cases pass.
+  \item 图像/文本特征与教师参考\textbf{一致}
+  （$\mathrm{rtol}=5\times10^{-4}$，$\mathrm{atol}=5\times10^{-5}$）；
+  \item 对称 CLIP 损失 $= 1.292\times10^{-5}$（有限且非负）；
+  \item \textbf{10/10} 个精选文搜图、图搜文案例全部通过。
 \end{itemize}
 
-\subsection{Retrieval examples}
-Figure~\ref{fig:res} shows the top-$5$ cosine scores for the text query ``\emph{a panda}''
-and for the panda photo as an image query. The correct pair ranks first with the highest
-score ($0.71$ and $0.81$, respectively), and the remaining candidates are semantically
-plausible (birds, cars, art), illustrating the quality of the shared embedding space.
+\subsection{检索示例}
+图~\ref{fig:res} 展示了文本查询 ``a panda'' 与熊猫图作为图像查询时的 top-$5$ 余弦分数。
+正确配对都以最高分（$0.71$ 与 $0.81$）排在第一位，其余候选（鸟、车、画）在语义上也合理，
+体现了共享嵌入空间的质量。
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{fig_retrieval.png}
-\caption{\textbf{Retrieval results} on the 10-item gallery (top-$5$ scores). \mine{Left:
-text$\to$image for ``a panda''; right: image$\to$text for the panda photo.}}
+\caption{\textbf{检索结果}（10 条 gallery 上的 top-$5$ 分数）。\mine{左：``a panda'' 的文搜图；
+右：熊猫图的图搜文。}}
 \label{fig:res}
 \end{figure}
 
-\section{Web Application}
-\mine{A FastAPI application (\texttt{app.py}) exposes the encoders as a local search engine.}
-A single page (\texttt{static/index.html}) provides a text search box and a photo-upload
-control; the server returns ranked matches together with a Matplotlib bar chart. The gallery
-database stores, for each photo, its path, caption, and both $512$-d feature vectors as JSON
-records plus a \texttt{features.npz} array, so repeated queries never re-encode the corpus.
+\section{网页应用}
+\mine{一个 FastAPI 应用（\texttt{app.py}）把编码器封装成本地检索引擎。}单页前端
+（\texttt{static/index.html}）提供文字搜索框与图片上传控件；服务端返回排序后的匹配结果，并
+附带一张 Matplotlib 柱状图。gallery 数据库为每张图保存路径、caption 和两个 $512$ 维特征
+（JSON 记录 + \texttt{features.npz}），因此重复查询无需重新编码语料库。
 
-\section{Conclusion}
-This project demonstrates a complete multimodal retrieval pipeline---vision transformer,
-causal text transformer, contrastive objective, and a deployable web interface---built from
-first principles in NumPy. \mine{The implementation reproduces the teacher reference to
-high precision and passes every curated retrieval case,} confirming both the correctness of
-the nine completed exercises and the end-to-end usability of the system.
+\section{结论}
+本项目完整演示了一条多模态检索流水线——视觉 Transformer、因果文本 Transformer、对比目标函数
+以及可部署的网页界面——全程用 NumPy 从零构建。\mine{实现以高精度复现了教师参考，并通过了全部
+精选检索案例，}既验证了九个练习的正确性，也证明了系统的端到端可用性。
 
 % ---------------- 参考文献 ----------------
 \begin{thebibliography}{9}

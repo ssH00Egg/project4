@@ -1,91 +1,91 @@
-# Multimodal Image–Text Retrieval in Pure NumPy
+# 图文多模态检索（纯 NumPy 实现）
 
-A from-scratch reimplementation of the **OpenCLIP ViT-B/32** image/text encoders using only
-**NumPy + Pillow**, plus a **FastAPI** web app for bidirectional image↔text search with a
-**Matplotlib** score chart. This is the final ("Project 5") deliverable for the multimodal
-retrieval course project.
+一个仅用 **NumPy + Pillow** 从零实现的 **OpenCLIP ViT-B/32** 图文编码器，外加一个
+**FastAPI** 网页，支持图片 ↔ 文字双向检索，并用 **Matplotlib** 画评分柱状图。
+这是多模态检索课程的期末项目（Project 5）。
 
-> **Result summary** — `test.py --check` reproduces the teacher FP32 reference:
-> image/text embeddings agree within `rtol=5e-4, atol=5e-5`, symmetric CLIP loss
-> `≈ 1.29e-05`, and **10/10** curated retrieval cases pass.
+> **结果概要**：`test.py --check` 可完整复现教师 FP32 参考——图像/文本特征在
+> `rtol=5e-4, atol=5e-5` 内一致，对称 CLIP loss ≈ 1.29e-05，**10/10** 精选检索案例全部通过。
+
+**项目地址**：<https://github.com/ssH00Egg/project4>
 
 ---
 
-## 1. What this project does
+## 1. 项目功能
 
-| Component | Description | Source |
+| 模块 | 说明 | 源码 |
 | --- | --- | --- |
-| Image encoder | ViT-B/32: patchify → 12 Transformer layers → CLS → project → L2-normalize | `image_encoder.py` |
-| Text encoder | Byte-level BPE → 12 causal Transformer layers → EOT pooling → project → L2-normalize | `text_encoder.py` |
-| CLIP ops | Cosine similarity + symmetric contrastive loss | `clip.py` |
-| Preprocessing | OpenCLIP resize/crop/normalize (image) & BPE tokenizer (text) | `preprocess_image.py`, `preprocess_text.py` |
-| Retrieval | Text→image and image→text ranking (stable sort by score) | `test.py`, `app.py` |
-| Web app | FastAPI search box + photo upload + score bar chart | `app.py`, `static/index.html` |
-| Database | Photo + caption + both 512-d features (JSON + `.npz`) | `gallery/` |
+| 图像编码器 | ViT-B/32：patchify → 12 层 Transformer → CLS → 投影 → L2 归一化 | `image_encoder.py` |
+| 文本编码器 | 字节级 BPE → 12 层因果 Transformer → EOT 池化 → 投影 → L2 归一化 | `text_encoder.py` |
+| CLIP 运算 | 余弦相似度 + 对称对比损失 | `clip.py` |
+| 预处理 | OpenCLIP 缩放/裁剪/归一化（图像）与 BPE 分词（文本） | `preprocess_image.py`、`preprocess_text.py` |
+| 检索 | 文搜图 / 图搜文（按分数稳定排序） | `test.py`、`app.py` |
+| 网页 | FastAPI 搜索框 + 图片上传 + 评分柱状图 | `app.py`、`static/index.html` |
+| 数据库 | 图片 + caption + 两种 512 维特征（JSON + `.npz`） | `gallery/` |
 
-The two encoders are trained together (CLIP) so that a photo and its caption land close to
-each other in a shared 512-dimensional space. Search is just a dot product (cosine) between
-a query embedding and every stored embedding, followed by ranking.
+两个编码器是联合训练（CLIP）的，所以一张图与它的文字描述会落在同一个 512 维共享空间里
+相近的位置。检索时，只需把查询特征与每条库记录的特征做点积（余弦相似度），再排序即可。
 
 ---
 
-## 2. Repository layout
+## 2. 目录结构
 
 ```
 project4-multimodal-student/
-├── clip.py                 # CLIP.similarity (TODO-08) & contrastive_loss (TODO-09)
-├── image_encoder.py        # patchify, attention, TransformerBlock, ImageEncoder (TODO-01~06)
-├── text_encoder.py         # causal text encoder + EOT pooling (TODO-07)
-├── helpers.py              # provided LayerNorm / GELU / attention helpers
-├── preprocess_image.py     # provided image resize/crop/normalize
-├── preprocess_text.py      # provided CLIP byte-level BPE tokenizer
-├── test.py                 # reference check + 10 curated retrieval cases
-├── app.py                  # FastAPI server (search + chart + gallery database)
-├── static/index.html       # single-page frontend
-├── openclip.npz            # fine-tuned OpenCLIP weights + BPE merges (~613 MB)
-├── data.csv                # 20,000 raw source records (kept byte-identical)
-├── demo_data/              # 10 local image-text pairs + teacher reference
-│   ├── images/             # 10 demo images
-│   ├── cases.json          # gallery records + 10 curated test cases
-│   ├── reference.npz       # independent teacher FP32 reference
-│   └── rebuild.py          # offline demo-data restore helper
-├── gallery/                # generated at first run: records.json + features.npz
+├── clip.py                 # CLIP 相似度（TODO-08）与对比损失（TODO-09）
+├── image_encoder.py        # patchify、注意力、TransformerBlock、ImageEncoder（TODO-01~06）
+├── text_encoder.py         # 因果文本编码 + EOT 池化（TODO-07）
+├── helpers.py              # 给定的 LayerNorm / GELU / 注意力辅助函数
+├── preprocess_image.py     # 给定的图像缩放/裁剪/归一化
+├── preprocess_text.py      # 给定的 CLIP 字节级 BPE 分词器
+├── test.py                 # 参考对齐检查 + 10 个精选检索案例
+├── app.py                  # FastAPI 服务（搜索 + 柱状图 + gallery 数据库）
+├── static/index.html       # 单页前端
+├── openclip.npz            # 微调后的 OpenCLIP 权重 + BPE merges（约 613MB）
+├── data.csv                # 20,000 条原始源记录（保持字节不变）
+├── demo_data/              # 10 条本地图文对 + 教师参考
+│   ├── images/             # 10 张演示图片
+│   ├── cases.json          # gallery 记录 + 10 个精选测试案例
+│   ├── reference.npz       # 独立教师 FP32 参考
+│   └── rebuild.py          # 离线恢复演示数据的脚本
+├── gallery/                # 首次运行自动生成：records.json + features.npz
+├── report/                 # 实验报告（LaTeX）与结果图
 ├── requirements.txt        # numpy + Pillow
-├── ASSIGNMENT.md           # original course handout (kept for reference)
-└── README.md               # this file
+├── ASSIGNMENT.md           # 原课程讲义（保留备查）
+└── README.md               # 本文件
 ```
 
 ---
 
-## 3. Environment & dependencies
+## 3. 环境与依赖
 
-- Python **3.9+** (developed and verified on 3.12)
-- **NumPy ≥ 1.24**, **Pillow ≥ 10**
-- For the web app only: **FastAPI**, **Uvicorn**, **Matplotlib** (plus `python-multipart`)
+- Python **3.9+**（本机在 3.12 上开发并验证）
+- **NumPy ≥ 1.24**、**Pillow ≥ 10**
+- 网页部分额外需要：**FastAPI**、**Uvicorn**、**Matplotlib**（以及 `python-multipart`）
 
-No GPU and no network are required — everything runs locally.
+全程无需 GPU、无需联网。
 
 ```bash
-# core (model + tests) — the only hard requirements
+# 核心（模型 + 测试）—— 仅需这两项
 python -m pip install -r requirements.txt
 
-# web app (optional)
+# 网页（可选）
 python -m pip install fastapi uvicorn matplotlib python-multipart
 ```
 
 ---
 
-## 4. Reproducing the results
+## 4. 复现步骤
 
-Run every command from this directory.
+以下命令均在本目录下执行。
 
-### 4.1 Numerical check (embeddings + loss + 10/10 cases)
+### 4.1 数值检查（特征对齐 + 损失 + 10/10 案例）
 
 ```bash
 python -B test.py --check
 ```
 
-Expected output:
+预期输出：
 
 ```
 PASS: image/text embeddings agree with teacher FP32 reference
@@ -96,77 +96,72 @@ I2T-05 PASS Preserving the Past for Museum Visitors of the Future
 Passed 10/10 curated examples; 10 candidates; this is not dataset accuracy.
 ```
 
-### 4.2 Command-line queries
+### 4.2 命令行查询
 
 ```bash
-# text → image
+# 文搜图
 python -B test.py --text "a person riding a bicycle"
 
-# image → text
+# 图搜文
 python -B test.py --image "demo_data/images/n24_017ea726-ccc3-5ace-840d-11dac408bbea.jpg"
 
-# interactive prompt (type text, paste an image path, or 'q' to quit)
+# 交互式（输入文字 / 粘贴图片路径 / 输入 q 退出）
 python -B test.py --interactive
 ```
 
-### 4.3 Web app
+### 4.3 网页
 
 ```bash
 python -B app.py
-# open http://127.0.0.1:8000
+# 浏览器打开 http://127.0.0.1:8000
 ```
 
-- **Text → image**: type a query (e.g. `a panda`) and press *搜索图片*.
-- **Image → text**: upload a photo and press *搜索文字*.
-- A **score bar chart** is generated for every query and shown under the results.
+- **文搜图**：输入文字（如 `a panda`）点「搜索图片」。
+- **图搜文**：上传一张图片点「搜索文字」。
+- 每次查询都会生成一张**评分柱状图**，显示在结果下方。
 
-The first run encodes the 10 demo pairs and caches them to `gallery/records.json` +
-`gallery/features.npz`; later runs load the cache instantly.
+首次运行会对 10 条演示数据编码一次，并缓存到 `gallery/records.json` + `gallery/features.npz`；
+之后运行直接读缓存，秒开。
 
 ---
 
-## 5. Implementation notes (the 9 exercises)
+## 5. 实现要点（9 个练习）
 
-All 45 missing steps were completed by following the size/axis annotations next to each
-`Step`. Key design points:
+共补全 45 处空位，均按每处 `Step` 旁标注的尺寸/轴序实现。关键点：
 
-| TODO | Where | What |
+| TODO | 位置 | 内容 |
 | --- | --- | --- |
-| TODO-01 | `ImageEncoder.patchify` | `[B,3,224,224]` → `[B,3,7,32,7,32]` → transpose → `[B,49,3072]` |
+| TODO-01 | `ImageEncoder.patchify` | `[B,3,224,224]` → `[B,3,7,32,7,32]` → 转置 → `[B,49,3072]` |
 | TODO-02 | `MultiHeadAttention.split_heads` | `[B,L,D]` → `[B,L,H,64]` → `[B,H,L,64]` |
-| TODO-03 | `MultiHeadAttention.__call__` | linear QKV, scaled dot-product attention, softmax, out-projection |
-| TODO-04 | `TransformerBlock.__call__` | Pre-LN + attention + MLP with two residual connections |
-| TODO-05 | `ImageEncoder.embed` | patch projection (no bias), prepend CLS, add positions |
-| TODO-06 | `ImageEncoder.__call__` | 12 layers → CLS → LayerNorm → project → L2-normalize |
-| TODO-07 | `TextEncoder.__call__` | 12 **causal** layers → first EOT (largest id) pooling → project |
-| TODO-08 | `CLIP.similarity` | `images @ texts.T` (both normalized → cosine) |
-| TODO-09 | `CLIP.contrastive_loss` | symmetric temperature-scaled cross-entropy over both directions |
+| TODO-03 | `MultiHeadAttention.__call__` | QKV 线性变换、缩放点积注意力、softmax、输出投影 |
+| TODO-04 | `TransformerBlock.__call__` | Pre-LN + 注意力 + MLP，两次残差连接 |
+| TODO-05 | `ImageEncoder.embed` | patch 投影（无偏置）、拼接 CLS、加位置编码 |
+| TODO-06 | `ImageEncoder.__call__` | 12 层 → 取 CLS → LayerNorm → 投影 → L2 归一化 |
+| TODO-07 | `TextEncoder.__call__` | 12 层**因果**注意力 → 第一个 EOT（最大 id）池化 → 投影 |
+| TODO-08 | `CLIP.similarity` | `images @ texts.T`（两向量已归一化 → 余弦） |
+| TODO-09 | `CLIP.contrastive_loss` | 两个方向对称的温度缩放交叉熵 |
 
-Notes worth calling out:
+值得注意的设计点：
 
-- OpenCLIP linear weights are stored `[out, in]`, so every linear layer uses `x @ W.T + b`.
-- The text tower uses **causal** attention (no padding mask); EOT (`49407`) is the largest
-  token id, so `tokens.argmax(axis=1)` locates the first EOT for pooling.
-- The image tower applies `ln_post` to the CLS token only — equivalent to post-normalizing
-  all tokens then selecting index 0, since LayerNorm is per-token.
-- `visual.proj` and `text_projection` are already `[in, out]`, so they are applied as
-  `x @ W` (no transpose).
-
----
-
-## 6. Dataset & weights
-
-- `openclip.npz` (≈613 MB) holds the fine-tuned ViT-B/32 weights and the original BPE merges.
-  It is **required** and must stay in this directory. For GitHub, host it via
-  [Git LFS](https://git-lfs.com) or a release asset (see `.gitignore`).
-- `data.csv` holds the full 20,000 raw records (byte-identical to the source); only the
-  10 demo pairs ship with images. The 10 curated cases are used only for correctness checks,
-  **not** as a full-dataset accuracy claim.
+- OpenCLIP 的线性层权重是 `[out, in]` 存储，因此所有线性层都用 `x @ W.T + b`。
+- 文本塔用**因果**注意力（无 padding 掩码）；EOT（`49407`）是词表最大 id，所以
+  `tokens.argmax(axis=1)` 就能定位第一个 EOT 做池化。
+- 图像塔只对 CLS token 做 `ln_post`——与「先对所有 token 归一化再取第 0 个」等价，
+  因为 LayerNorm 是逐 token 的。
+- `visual.proj` 与 `text_projection` 已经是 `[in, out]`，直接 `x @ W`，不转置。
 
 ---
 
-## 7. License / credit
+## 6. 数据与权重
 
-Starter scaffolding and weights are from the course handout. Student work covers the nine
-`TODO` groups in `image_encoder.py`, `text_encoder.py`, `clip.py`, the FastAPI web app
-(`app.py`, `static/index.html`), and this documentation.
+- `openclip.npz`（约 613MB）存放微调后的 ViT-B/32 权重与原 BPE merges，**必须**与本目录下
+  六个模块、`helpers.py` 放在一起。仓库用 [Git LFS](https://git-lfs.com) 托管。
+- `data.csv` 是完整的 20,000 条原始记录（字节不变）；随包只带 10 张演示图片。
+  10 个精选案例仅用于代码正确性核对，**不代表**完整数据集准确率。
+
+---
+
+## 7. 许可 / 致谢
+
+脚手架与权重来自课程讲义。个人完成的部分包括：`image_encoder.py`、`text_encoder.py`、
+`clip.py` 中的 9 组 TODO、FastAPI 网页（`app.py`、`static/index.html`）以及本文档。
